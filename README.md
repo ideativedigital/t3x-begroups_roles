@@ -7,8 +7,8 @@ Use backend user groups as switchable roles
 
 **Note: this is a fork from https://github.com/cron-eu/t3x-begroups_roles,
 itself a fork of https://github.com/IchHabRecht/begroups_roles.
-It adds support for TYPO3 12, dropping support for any older versions of TYPO3.
-Labels, code and icons have been cleaned up. Tests have not been reimplemented.
+Version 5 supports TYPO3 14.3, version 4 supports TYPO3 12.
+Labels, code and icons have been cleaned up.
 It is released but is not meant to be an official version.**
 
 ![Role switcher](Documentation/Images/role_switcher.png)
@@ -32,3 +32,10 @@ composer require cron-eu/begroups-roles
 2. Assign the created (parent) group to backend users
    - Tick the checkbox `Use groups as roles`
    - To allow only one role group simultaneously, tick the checkbox `Restrict to one group`
+
+## Tests
+
+```
+composer install
+typo3DatabaseDriver=pdo_sqlite .Build/bin/phpunit -c Build/FunctionalTests.xml
+```

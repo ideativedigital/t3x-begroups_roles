@@ -29,11 +29,11 @@ namespace IchHabRecht\BegroupsRoles\Hook;
  ***************************************************************/
 
 use Doctrine\DBAL\ArrayParameterType;
-use Doctrine\DBAL\Connection;
 use TYPO3\CMS\Core\Authentication\BackendUserAuthentication;
 use TYPO3\CMS\Core\Authentication\GroupResolver;
 use TYPO3\CMS\Core\Context\Context;
 use TYPO3\CMS\Core\Context\UserAspect;
+use TYPO3\CMS\Core\Database\Connection;
 use TYPO3\CMS\Core\Database\ConnectionPool;
 use TYPO3\CMS\Core\Database\Query\Restriction\HiddenRestriction;
 use TYPO3\CMS\Core\Type\Bitmask\Permission;
@@ -48,25 +48,30 @@ class SwitchUserRoleHook
 
     public function __construct(
         protected ConnectionPool $connection
-    ) {
-        $this->backendUser = $GLOBALS['BE_USER'];
-    }
+    ) {}
 
     /**
      * Assign user group from session data
+     *
+     * The user is the one being authenticated (and not $GLOBALS['BE_USER']), since the hook is also called
+     * for frontend users
+     *
+     * @param array{pObj?: object} $parameters
      * @throws \Doctrine\DBAL\Exception
      */
-    public function setUserGroup(): void
+    public function setUserGroup(array $parameters = []): void
     {
-        if (empty($this->backendUser->user['tx_begroupsroles_enabled'])) {
+        $user = $parameters['pObj'] ?? null;
+        if (!$user instanceof BackendUserAuthentication || empty($user->user['tx_begroupsroles_enabled'])) {
             return;
         }
+        $this->backendUser = $user;
 
         $role = $this->backendUser->getSessionData('tx_begroupsroles_role');
         if ($role === null) {
             $role = 0;
 
-            $usergroups = $this->backendUser->user[$this->backendUser->usergroup_column];
+            $usergroups = (string)($this->backendUser->user[$this->backendUser->usergroup_column] ?? '');
             $this->backendUser->user['tx_begroupsroles_groups'] = implode(
                 ',',
                 array_unique(
@@ -82,7 +87,7 @@ class SwitchUserRoleHook
                 ->where(
                     $queryBuilder->expr()->eq(
                         'uid',
-                        $queryBuilder->createNamedParameter($this->backendUser->user['uid'], \PDO::PARAM_INT)
+                        $queryBuilder->createNamedParameter($this->backendUser->user['uid'], Connection::PARAM_INT)
                     )
                 )
                 ->set('tx_begroupsroles_groups', $this->backendUser->user['tx_begroupsroles_groups'])
@@ -91,7 +96,7 @@ class SwitchUserRoleHook
 
         $possibleUsergroups = GeneralUtility::intExplode(',', $this->backendUser->user['tx_begroupsroles_groups'] ?? '', true);
         if (empty($role) && !empty($this->backendUser->user['tx_begroupsroles_limit'])) {
-            $queryBuilder = $this->connection->getQueryBuilderForTable($this->backendUser->user_table);
+            $queryBuilder = $this->connection->getQueryBuilderForTable($this->backendUser->usergroup_table);
             $expressionBuilder = $queryBuilder->expr();
             $rows = $queryBuilder->select('uid')
                 ->from($this->backendUser->usergroup_table)
@@ -102,7 +107,7 @@ class SwitchUserRoleHook
                     ),
                     $expressionBuilder->eq(
                         'tx_begroupsroles_isrole',
-                        $queryBuilder->createNamedParameter(1, \PDO::PARAM_INT)
+                        $queryBuilder->createNamedParameter(1, Connection::PARAM_INT)
                     )
                 )
                 ->orderBy('title')
@@ -159,7 +164,7 @@ class SwitchUserRoleHook
      */
     protected function getUsergroups(string $groupList, array $processedUsergroups = []): array
     {
-        $queryBuilder = $this->connection->getQueryBuilderForTable($this->backendUser->user_table);
+        $queryBuilder = $this->connection->getQueryBuilderForTable($this->backendUser->usergroup_table);
         $queryBuilder->getRestrictions()->add(GeneralUtility::makeInstance(HiddenRestriction::class));
         $expressionBuilder = $queryBuilder->expr();
         $statement = $queryBuilder->select('uid', 'subgroup')
@@ -167,7 +172,7 @@ class SwitchUserRoleHook
             ->where(
                 $expressionBuilder->eq(
                     'pid',
-                    $queryBuilder->createNamedParameter(0, \PDO::PARAM_INT)
+                    $queryBuilder->createNamedParameter(0, Connection::PARAM_INT)
                 ),
                 $expressionBuilder->in(
                     'uid',

@@ -1,121 +1,145 @@
 <?php
+
+declare(strict_types=1);
+
 namespace IchHabRecht\BegroupsRoles\Tests\Functional\Backend\ToolbarItems;
 
-/***************************************************************
- *  Copyright notice
- *
- *  (c) 2018 Nicole Cordes <typo3@cordes.co>
- *
- *  All rights reserved
- *
- *  This script is part of the TYPO3 project. The TYPO3 project is
- *  free software; you can redistribute it and/or modify
- *  it under the terms of the GNU General Public License as published by
- *  the Free Software Foundation; either version 3 of the License, or
- *  (at your option) any later version.
- *
- *  The GNU General Public License can be found at
- *  http://www.gnu.org/copyleft/gpl.html.
- *
- *  This script is distributed in the hope that it will be useful,
- *  but WITHOUT ANY WARRANTY; without even the implied warranty of
- *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *  GNU General Public License for more details.
- *
- *  This copyright notice MUST APPEAR in all copies of the script!
- ***************************************************************/
-
 use IchHabRecht\BegroupsRoles\Backend\ToolbarItems\RoleSwitcher;
-use TYPO3\CMS\Core\Core\Bootstrap;
+use IchHabRecht\BegroupsRoles\Tests\Functional\BackendUserTrait;
+use PHPUnit\Framework\Attributes\Test;
+use TYPO3\CMS\Backend\Toolbar\ToolbarItemsRegistry;
+use TYPO3\CMS\Core\Http\ServerRequest;
+use TYPO3\CMS\Core\Page\ImportMapFactory;
+use TYPO3\CMS\Core\Page\PageRenderer;
 use TYPO3\TestingFramework\Core\Functional\FunctionalTestCase;
 
-class RoleSwitcherTest extends FunctionalTestCase
+final class RoleSwitcherTest extends FunctionalTestCase
 {
-    /**
-     * @var array
-     */
+    use BackendUserTrait;
+
+    protected array $coreExtensionsToLoad = ['backend'];
+
     protected array $testExtensionsToLoad = [
-        'typo3conf/ext/begroups_roles',
+        'ideative/begroups-roles',
     ];
 
     protected function setUp(): void
     {
         parent::setUp();
-
-        $fixturePath = ORIGINAL_ROOT . 'typo3conf/ext/begroups_roles/Tests/Functional/Fixtures/Database/';
-        $this->importDataSet($fixturePath . 'be_groups.xml');
-        $this->importDataSet($fixturePath . 'be_users.xml');
-
-        Bootstrap::initializeLanguageObject();
+        $this->importCSVDataSet(__DIR__ . '/../../Fixtures/BackendUsers.csv');
     }
 
-    /**
-     * @test
-     */
-    public function checkAccessReturnsFalseWhenBeUsersFlagNotSet()
+    private function roleSwitcher(): RoleSwitcher
     {
-        $this->setUpBackendUserFromFixture(2);
-        $roleSwitcher = new RoleSwitcher();
-
-        $this->assertFalse($roleSwitcher->checkAccess());
+        return $this->get(RoleSwitcher::class);
     }
 
-    /**
-     * @test
-     */
-    public function checkAccessReturnsFalseWhenBeUsersFlagSetWithoutRoles()
+    #[Test]
+    public function isRegisteredAsToolbarItem(): void
     {
-        $this->setUpBackendUserFromFixture(4);
-        $roleSwitcher = new RoleSwitcher();
-        $this->getDatabaseConnection()->updateArray('be_groups', ['pid' => 0], ['tx_begroupsroles_isrole' => 0]);
+        $this->logInBackendUser(3);
 
-        $this->assertFalse($roleSwitcher->checkAccess());
+        $roleSwitchers = array_filter(
+            $this->get(ToolbarItemsRegistry::class)->getToolbarItems(),
+            static fn(object $toolbarItem): bool => $toolbarItem instanceof RoleSwitcher
+        );
+        self::assertCount(1, $roleSwitchers);
     }
 
-    /**
-     * @test
-     */
-    public function checkAccessReturnsTrueWhenBeUsersFlagSetWithRoles()
+    #[Test]
+    public function noAccessWhenRolesAreNotEnabledForTheUser(): void
     {
-        $this->setUpBackendUserFromFixture(3);
-        $roleSwitcher = new RoleSwitcher();
+        $this->logInBackendUser(2);
 
-        $this->assertTrue($roleSwitcher->checkAccess());
+        self::assertFalse($this->roleSwitcher()->checkAccess());
     }
 
-    /**
-     * @test
-     */
-    public function getItemReturnsAllGroupsLabel()
+    #[Test]
+    public function noAccessWhenTheUserHasNoRoleGroup(): void
     {
-        $this->setUpBackendUserFromFixture(3);
-        $roleSwitcher = new RoleSwitcher();
+        $this->logInBackendUser(4);
 
-        $this->assertTrue($roleSwitcher->checkAccess());
-        $this->assertContains('[All groups]', $roleSwitcher->getItem());
+        self::assertFalse($this->roleSwitcher()->checkAccess());
     }
 
-    /**
-     * @test
-     */
-    public function getItemNotReturnsAllGroupsLabelForLimitedUser()
+    #[Test]
+    public function itemShowsAllGroupsAndDropDownListsTheRoles(): void
     {
-        $this->setUpBackendUserFromFixture(5);
-        $roleSwitcher = new RoleSwitcher();
+        $this->logInBackendUser(3);
+        $roleSwitcher = $this->roleSwitcher();
 
-        $this->assertTrue($roleSwitcher->checkAccess());
-        $this->assertNotContains('[All groups]', $roleSwitcher->getItem());
+        self::assertTrue($roleSwitcher->checkAccess());
+        self::assertStringContainsString('[All groups]', $roleSwitcher->getItem());
+        $dropDown = $roleSwitcher->getDropDown();
+        self::assertStringContainsString('data-role="4"', $dropDown);
+        self::assertStringContainsString('Maintain Content', $dropDown);
+        // Neither "All groups" (already selected) nor groups that are not roles
+        self::assertStringNotContainsString('data-role="0"', $dropDown);
+        self::assertStringNotContainsString('data-role="2"', $dropDown);
     }
 
-    /**
-     * @test
-     */
-    public function getItemReturnsFirstGroupForLimitedUser()
+    #[Test]
+    public function limitedUserSeesItsRoleAndCannotChooseAllGroups(): void
     {
-        $this->setUpBackendUserFromFixture(5);
-        $roleSwitcher = new RoleSwitcher();
+        $this->logInBackendUser(5);
+        $roleSwitcher = $this->roleSwitcher();
 
-        $this->assertTrue($roleSwitcher->checkAccess());
-        $this->assertContains('[Maintain Products]', $roleSwitcher->getItem());
+        self::assertTrue($roleSwitcher->checkAccess());
+        self::assertStringContainsString('[Maintain Content]', $roleSwitcher->getItem());
+        $dropDown = $roleSwitcher->getDropDown();
+        self::assertStringNotContainsString('data-role="0"', $dropDown);
+        self::assertStringNotContainsString('data-role="4"', $dropDown);
+        self::assertStringContainsString('data-role="5"', $dropDown);
+        self::assertStringContainsString('data-role="6"', $dropDown);
+    }
+
+    #[Test]
+    public function subgroupsOfAGroupExcludingThemAreNotListed(): void
+    {
+        $this->logInBackendUser(7);
+        $roleSwitcher = $this->roleSwitcher();
+
+        self::assertTrue($roleSwitcher->checkAccess());
+        $dropDown = $roleSwitcher->getDropDown();
+        self::assertStringContainsString('data-role="7"', $dropDown);
+        self::assertStringNotContainsString('data-role="5"', $dropDown);
+    }
+
+    #[Test]
+    public function itemLoadsTheJavaScriptModuleFromTheImportMap(): void
+    {
+        $this->logInBackendUser(3);
+        $roleSwitcher = $this->roleSwitcher();
+        $roleSwitcher->checkAccess();
+        $roleSwitcher->getItem();
+
+        $specifier = '@ichhabrecht/begroups-roles/Toolbar/RoleSwitcher.js';
+        self::assertStringContainsString($specifier, json_encode($this->get(PageRenderer::class)->getJavaScriptRenderer()->toArray(), JSON_UNESCAPED_SLASHES));
+        self::assertStringContainsString(
+            '/begroups_roles/Resources/Public/JavaScript/Toolbar/RoleSwitcher.js?',
+            (string)$this->get(ImportMapFactory::class)->create(false)->resolveImport($specifier, false)
+        );
+    }
+
+    #[Test]
+    public function switchRoleStoresARoleOfTheUser(): void
+    {
+        $backendUser = $this->logInBackendUser(3);
+
+        $response = $this->roleSwitcher()->switchRoleAction((new ServerRequest())->withParsedBody(['role' => '4']));
+
+        self::assertSame(4, $backendUser->getSessionData('tx_begroupsroles_role'));
+        self::assertStringContainsString('/main', json_decode((string)$response->getBody(), true)['redirectUrl']);
+    }
+
+    #[Test]
+    public function switchRoleFallsBackToAllGroupsForAGroupTheUserIsNotPartOf(): void
+    {
+        $backendUser = $this->logInBackendUser(3);
+        $backendUser->setAndSaveSessionData('tx_begroupsroles_role', 4);
+
+        $this->roleSwitcher()->switchRoleAction((new ServerRequest())->withParsedBody(['role' => '5']));
+
+        self::assertSame(0, $backendUser->getSessionData('tx_begroupsroles_role'));
     }
 }

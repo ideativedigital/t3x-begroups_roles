@@ -35,10 +35,11 @@ use TYPO3\CMS\Backend\Routing\Exception\RouteNotFoundException;
 use TYPO3\CMS\Backend\Routing\UriBuilder;
 use TYPO3\CMS\Backend\Toolbar\ToolbarItemInterface;
 use TYPO3\CMS\Core\Authentication\BackendUserAuthentication;
+use TYPO3\CMS\Core\Database\Connection;
 use TYPO3\CMS\Core\Database\ConnectionPool;
 use TYPO3\CMS\Core\Http\JsonResponse;
-use TYPO3\CMS\Core\Imaging\Icon;
 use TYPO3\CMS\Core\Imaging\IconFactory;
+use TYPO3\CMS\Core\Imaging\IconSize;
 use TYPO3\CMS\Core\Localization\LanguageService;
 use TYPO3\CMS\Core\Page\PageRenderer;
 use TYPO3\CMS\Core\Utility\GeneralUtility;
@@ -48,8 +49,6 @@ use TYPO3\CMS\Core\Utility\GeneralUtility;
  */
 class RoleSwitcher implements ToolbarItemInterface
 {
-    protected ?BackendUserAuthentication $backendUser = null;
-    protected LanguageService $languageService;
     protected array $groups = [];
     protected int $role = 0;
 
@@ -58,10 +57,7 @@ class RoleSwitcher implements ToolbarItemInterface
         protected IconFactory $iconFactory,
         protected PageRenderer $pageRenderer,
         protected UriBuilder $uriBuilder
-    ) {
-        $this->backendUser = $GLOBALS['BE_USER'];
-        $this->languageService = $GLOBALS['LANG'];
-    }
+    ) {}
 
     /**
      * Checks whether the user has access to this toolbar item
@@ -71,29 +67,30 @@ class RoleSwitcher implements ToolbarItemInterface
      */
     public function checkAccess(): bool
     {
-        if (empty($this->backendUser->user['tx_begroupsroles_enabled'])) {
+        $backendUser = $this->getBackendUser();
+        if (empty($backendUser?->user['tx_begroupsroles_enabled'])) {
             return false;
         }
 
-        $this->role = (int)$this->backendUser->getSessionData('tx_begroupsroles_role');
+        $this->role = (int)$backendUser->getSessionData('tx_begroupsroles_role');
 
-        $queryBuilder = $this->connection->getQueryBuilderForTable($this->backendUser->user_table);
+        $queryBuilder = $this->connection->getQueryBuilderForTable($backendUser->usergroup_table);
         $expressionBuilder = $queryBuilder->expr();
         $rows = $queryBuilder->select('uid', 'title', 'tx_begroupsroles_subgroup', 'subgroup')
-            ->from($this->backendUser->usergroup_table)
+            ->from($backendUser->usergroup_table)
             ->where(
                 // Restrict selection to groups the user is part of
                 $expressionBuilder->in(
                     'uid',
                     $queryBuilder->createNamedParameter(
-                        GeneralUtility::intExplode(',', $this->backendUser->user['tx_begroupsroles_groups'] ?? '', true),
+                        GeneralUtility::intExplode(',', (string)($backendUser->user['tx_begroupsroles_groups'] ?? ''), true),
                         ArrayParameterType::INTEGER
                     )
                 ),
                 // Restrict to groups that have been marked as roles
                 $expressionBuilder->eq(
                     'tx_begroupsroles_isrole',
-                    $queryBuilder->createNamedParameter(1, \PDO::PARAM_INT)
+                    $queryBuilder->createNamedParameter(1, Connection::PARAM_INT)
                 )
             )
             ->orderBy('title')
@@ -106,12 +103,11 @@ class RoleSwitcher implements ToolbarItemInterface
             if ((int)$row['tx_begroupsroles_subgroup'] === 1) {
                 $excludedGroups = array_merge(
                     $excludedGroups,
-                    explode(',', $row['subgroup'])
+                    GeneralUtility::intExplode(',', (string)$row['subgroup'], true)
                 );
             }
         }
         $excludedGroups = array_unique($excludedGroups);
-        $excludedGroups = array_map('intval', $excludedGroups);
 
         // Assemble list of groups, taking excluded groups into account
         foreach ($rows as $row) {
@@ -134,15 +130,16 @@ class RoleSwitcher implements ToolbarItemInterface
      */
     public function getItem(): string
     {
-        $this->pageRenderer->loadRequireJsModule('TYPO3/CMS/BegroupsRoles/Toolbar/RoleSwitcher');
+        $this->pageRenderer->loadJavaScriptModule('@ichhabrecht/begroups-roles/Toolbar/RoleSwitcher.js');
 
-        $title = $this->languageService->sL('LLL:EXT:begroups_roles/Resources/Private/Language/locallang_be.xlf:switch_group');
+        $languageService = $this->getLanguageService();
+        $title = $languageService->sL('LLL:EXT:begroups_roles/Resources/Private/Language/locallang_be.xlf:switch_group');
         $groupTitle = !empty($this->groups[$this->role])
             ? $this->groups[$this->role]['title']
-            : $this->languageService->sL('LLL:EXT:begroups_roles/Resources/Private/Language/locallang_be.xlf:all_groups');
+            : $languageService->sL('LLL:EXT:begroups_roles/Resources/Private/Language/locallang_be.xlf:all_groups');
 
         return '<span title="' . htmlspecialchars($title) . '">'
-            . $this->iconFactory->getIcon('begroups-roles-switchUserGroup', Icon::SIZE_SMALL)->render()
+            . $this->iconFactory->getIcon('begroups-roles-switchUserGroup', IconSize::SMALL)->render()
             . ' [' . htmlspecialchars($groupTitle) . ']'
             . '</span>';
     }
@@ -164,19 +161,20 @@ class RoleSwitcher implements ToolbarItemInterface
      */
     public function getDropDown(): string
     {
-        $groupIcon = $this->iconFactory->getIcon('status-user-group-backend', Icon::SIZE_SMALL)->render('inline');
+        $groupIcon = $this->iconFactory->getIcon('status-user-group-backend', IconSize::SMALL)->render('inline');
+        $languageService = $this->getLanguageService();
 
         $result = [];
         $result[] = '<p class="h3 dropdown-headline">' .
-            $this->languageService->sL('LLL:EXT:begroups_roles/Resources/Private/Language/locallang_be.xlf:switch_role') .
+            $languageService->sL('LLL:EXT:begroups_roles/Resources/Private/Language/locallang_be.xlf:switch_role') .
             '</p>';
         $result[] = '<ul class="dropdown-list">';
 
-        if (!empty($this->role) && empty($this->backendUser->user['tx_begroupsroles_limit'])) {
+        if (!empty($this->role) && empty($this->getBackendUser()?->user['tx_begroupsroles_limit'])) {
             $result[] = $this->formatDropDownItem(
                 0,
                 $groupIcon,
-                $this->languageService->sL('LLL:EXT:begroups_roles/Resources/Private/Language/locallang_be.xlf:all_groups')
+                $languageService->sL('LLL:EXT:begroups_roles/Resources/Private/Language/locallang_be.xlf:all_groups')
             );
         }
 
@@ -245,15 +243,26 @@ EOD;
      */
     public function switchRoleAction(ServerRequestInterface $request): ResponseInterface
     {
-        $newRole = (int)GeneralUtility::_POST('role');
-        if ($newRole <= 0 || !GeneralUtility::inList($this->backendUser->user['tx_begroupsroles_groups'], (string)$newRole)) {
+        $backendUser = $this->getBackendUser();
+        $newRole = (int)($request->getParsedBody()['role'] ?? 0);
+        if ($newRole <= 0 || !GeneralUtility::inList((string)($backendUser->user['tx_begroupsroles_groups'] ?? ''), (string)$newRole)) {
             $newRole = 0;
         }
 
-        $this->backendUser->setAndSaveSessionData('tx_begroupsroles_role', $newRole);
+        $backendUser->setAndSaveSessionData('tx_begroupsroles_role', $newRole);
 
         return new JsonResponse([
             'redirectUrl' => (string)$this->uriBuilder->buildUriFromRoute('main'),
         ]);
+    }
+
+    protected function getBackendUser(): ?BackendUserAuthentication
+    {
+        return $GLOBALS['BE_USER'] ?? null;
+    }
+
+    protected function getLanguageService(): LanguageService
+    {
+        return $GLOBALS['LANG'];
     }
 }

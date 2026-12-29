@@ -23,30 +23,20 @@
  ***************************************************************/
 
 /**
- * Module: TYPO3/CMS/BegroupsRoles/Toolbar/RoleSwitcher
+ * Module: @ichhabrecht/begroups-roles/Toolbar/RoleSwitcher.js
  */
-define(['jquery', 'TYPO3/CMS/Backend/Storage/ModuleStateStorage'], function($) {
-	'use strict';
+import AjaxRequest from '@typo3/core/ajax/ajax-request.js';
+import RegularEvent from '@typo3/core/event/regular-event.js';
+import { ModuleStateStorage } from '@typo3/backend/storage/module-state-storage.js';
 
-	$(
-		$('#ichhabrecht-begroupsroles-backend-toolbaritems-roleswitcher').on('click', '.dropdown-menu a', function(evt) {
-			evt.preventDefault();
-			$.ajax({
-				url: TYPO3.settings.ajaxUrls['role_switch'],
-				type: 'post',
-				data: {
-					role: $(this).data('role')
-				},
-				dataType: 'json',
-				success: function(data) {
-					// Reset currently selected pid in pagetree
-					ModuleStateStorage.update('web', 0, true, 0);
+new RegularEvent('click', async (event, target) => {
+	event.preventDefault();
+	const response = await new AjaxRequest(TYPO3.settings.ajaxUrls.role_switch).post({ role: target.dataset.role });
+	const data = await response.resolve();
 
-					// Redirecting to main route
-					document.location.assign(data.redirectUrl);
-				}
-			});
-		})
-	);
+	// Reset currently selected pid in pagetree
+	ModuleStateStorage.update('web', 0);
 
-});
+	// Redirecting to main route
+	document.location.assign(data.redirectUrl);
+}).delegateTo(document, '#ichhabrecht-begroupsroles-backend-toolbaritems-roleswitcher .dropdown-menu a[data-role]');
